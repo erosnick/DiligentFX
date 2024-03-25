@@ -238,14 +238,37 @@ float ValidateHit(float3 Hit, float2 ScreenCoordUV, float3 RayDirectionWS, float
     return Vignette * Confidence;
 }
 
+// Samples a normal from Visible Normal Distribution as described in
+// [1] "Sampling Visible GGX Normals with Spherical Caps" (2023) by [Jonathan Dupuy, Anis Benyoub]
+//     https://arxiv.org/pdf/2306.05044.pdf
+
+float3 SmithGGXSampleVisibleNormalExt(float3 View, // View direction in tangent space
+                                      float  ax,   // X roughness
+                                      float  ay,   // Y roughness
+                                      float  u1,   // Uniform random variable in [0, 1]
+                                      float  u2    // Uniform random variable in [0, 1]
+)
+{
+    // Stretch the view vector so we are sampling as if roughness==1
+    float3 V = normalize(View * float3(ax, ay, 1.0));
+
+    float Phi = 2.0f * M_PI * u1;
+    float Z = (1.0f - u2) * (1.0f + V.z) - V.z;
+    float SinTheta = sqrt(clamp(1.0f - Z * Z, 0.0f, 1.0f));
+    float3 H = float3(SinTheta * cos(Phi), SinTheta * sin(Phi), Z) + V;
+
+    // Transform the normal back to the ellipsoid configuration
+    return normalize(float3(ax * H.x, ay * H.y, H.z));
+}
+
 float3 SmithGGXSampleVisibleNormalEllipsoid(float3 View, float2 Alpha, float2 Xi)
 {
-    return SmithGGXSampleVisibleNormal(View, Alpha.x, Alpha.y, Xi.x, Xi.y);
+    return SmithGGXSampleVisibleNormalExt(View, Alpha.x, Alpha.y, Xi.x, Xi.y);
 }
 
 float3 SmithGGXSampleVisibleNormalHemisphere(float3 View, float Alpha, float2 Xi)
 {
-    return SmithGGXSampleVisibleNormal(View, Alpha, Alpha, Xi.x, Xi.y);
+    return SmithGGXSampleVisibleNormalExt(View, Alpha, Alpha, Xi.x, Xi.y);
 }
 
 float4 SampleReflectionVector(float3 View, float3 Normal, float Roughness, int2 PixelCoord)
@@ -257,7 +280,7 @@ float4 SampleReflectionVector(float3 View, float3 Normal, float Roughness, int2 
     float3x3 TangentToWorld = MatrixFromRows(T, B, N);
 
     float2 Xi = SampleRandomVector2D(PixelCoord);
-    Xi.x = lerp(Xi.x, 0.0f, g_SSRAttribs.GGXImportanceSampleBias);
+    Xi.y = lerp(Xi.y, 0.0, g_SSRAttribs.GGXImportanceSampleBias);
 
     float3 NormalTS = float3(0.0, 0.0, 1.0);
     float3 ViewDirTS = normalize(mul(View, transpose(TangentToWorld)));
